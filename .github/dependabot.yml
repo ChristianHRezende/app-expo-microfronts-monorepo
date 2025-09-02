@@ -1,0 +1,92 @@
+version: 2
+updates:
+  # Root package.json
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "04:00"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "team-leads"
+    assignees:
+      - "devops-team"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "automated"
+    
+  # Root app dependencies
+  - package-ecosystem: "npm"
+    directory: "/apps/root-app"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "04:30"
+    open-pull-requests-limit: 3
+    reviewers:
+      - "frontend-team"
+    commit-message:
+      prefix: "chore(root-app)"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "root-app"
+      - "automated"
+    
+  # Microfrontend person dependencies
+  - package-ecosystem: "npm"
+    directory: "/apps/mf-person"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "05:00"
+    open-pull-requests-limit: 3
+    reviewers:
+      - "frontend-team"
+    commit-message:
+      prefix: "chore(mf-person)"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "mf-person"
+      - "automated"
+    
+  # Shared package dependencies
+  - package-ecosystem: "npm"
+    directory: "/packages/shared"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "05:30"
+    open-pull-requests-limit: 3
+    reviewers:
+      - "frontend-team"
+    commit-message:
+      prefix: "chore(shared)"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "shared"
+      - "automated"
+    
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      day: "1"
+      time: "06:00"
+    open-pull-requests-limit: 2
+    reviewers:
+      - "devops-team"
+    commit-message:
+      prefix: "chore(ci)"
+      include: "scope"
+    labels:
+      - "github-actions"
+      - "ci-cd"
+      - "automated"

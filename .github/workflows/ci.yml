@@ -1,0 +1,268 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened]
+
+env:
+  NODE_VERSION: '20'
+  JAVA_VERSION: '17'
+  EXPO_CLI_VERSION: 'latest'
+
+jobs:
+  # Job 1: Code Quality & Validation (Development Environment)
+  code-quality:
+    name: Code Quality & Validation
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/develop'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yarn
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-yarn-
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Get changed files
+        id: changed-files
+        uses: tj-actions/changed-files@v44
+        with:
+          files: |
+            **/*.{js,jsx,ts,tsx}
+
+      - name: Run ESLint on changed files
+        if: steps.changed-files.outputs.any_changed == 'true'
+        run: |
+          echo "Changed files: ${{ steps.changed-files.outputs.all_changed_files }}"
+          yarn lint ${{ steps.changed-files.outputs.all_changed_files }}
+
+      - name: Type checking
+        run: yarn type-check
+
+  # Job 2: Unit Tests (Development & Release Environment)
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || contains(fromJSON('["refs/heads/main", "refs/heads/develop"]'), github.ref)
+    
+    strategy:
+      matrix:
+        workspace: ['root-app', 'mf-person', 'shared']
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yarn
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-yarn-
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Get changed files for workspace
+        id: changed-files
+        uses: tj-actions/changed-files@v44
+        with:
+          files: |
+            apps/${{ matrix.workspace }}/**/*.{js,jsx,ts,tsx}
+            packages/${{ matrix.workspace }}/**/*.{js,jsx,ts,tsx}
+
+      - name: Run tests for ${{ matrix.workspace }}
+        if: steps.changed-files.outputs.any_changed == 'true' || github.event_name == 'push'
+        run: yarn test:ci --selectProjects=${{ matrix.workspace }}
+
+      - name: Upload coverage reports
+        if: steps.changed-files.outputs.any_changed == 'true' || github.event_name == 'push'
+        uses: codecov/codecov-action@v4
+        with:
+          flags: ${{ matrix.workspace }}
+          name: ${{ matrix.workspace }}-coverage
+          fail_ci_if_error: false
+
+  # Job 3: Build Process (Release Environment)
+  build:
+    name: Build Applications
+    runs-on: ubuntu-latest
+    needs: [code-quality, unit-tests]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    
+    strategy:
+      matrix:
+        platform: ['android', 'ios']
+        build-type: ['debug', 'release']
+        exclude:
+          # Only build release for main branch
+          - build-type: release
+        include:
+          - platform: android
+            build-type: release
+            if: github.ref == 'refs/heads/main'
+          - platform: ios
+            build-type: release
+            if: github.ref == 'refs/heads/main'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Setup Java (Android)
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Setup Xcode (iOS)
+        if: matrix.platform == 'ios'
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yarn
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-yarn-
+
+      - name: Cache Gradle (Android)
+        if: matrix.platform == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            apps/root-app/android/.gradle
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Cache CocoaPods (iOS)
+        if: matrix.platform == 'ios'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods/repos
+            apps/root-app/ios/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('**/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Install CocoaPods (iOS)
+        if: matrix.platform == 'ios'
+        run: |
+          cd apps/root-app
+          yarn pod-install
+
+      - name: Build Android ${{ matrix.build-type }}
+        if: matrix.platform == 'android'
+        run: |
+          cd apps/root-app
+          if [ "${{ matrix.build-type }}" = "release" ]; then
+            ./android/gradlew assembleRelease -p android
+          else
+            ./android/gradlew assembleDebug -p android
+          fi
+
+      - name: Build iOS ${{ matrix.build-type }}
+        if: matrix.platform == 'ios'
+        run: |
+          cd apps/root-app
+          if [ "${{ matrix.build-type }}" = "release" ]; then
+            xcodebuild -workspace ios/rootapp.xcworkspace -scheme rootapp -configuration Release -sdk iphonesimulator -derivedDataPath ios/build
+          else
+            xcodebuild -workspace ios/rootapp.xcworkspace -scheme rootapp -configuration Debug -sdk iphonesimulator -derivedDataPath ios/build
+          fi
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-${{ matrix.build-type }}-build
+          path: |
+            apps/root-app/android/app/build/outputs/apk/**/*.apk
+            apps/root-app/ios/build/Build/Products/**/*.app
+          retention-days: 7
+
+  # Job 4: Security Scan
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Run security audit
+        run: yarn audit --level moderate
+
+      - name: Run CodeQL Analysis
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+
+

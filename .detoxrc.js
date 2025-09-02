@@ -100,5 +100,10 @@ module.exports = {
       device: "emulator",
       app: "android.release",
     },
+    // Add test configurations
+    "android.emu.test": {
+      device: "emulator",
+      app: "android.test",
+    },
   },
 };

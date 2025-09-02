@@ -1,0 +1,288 @@
+name: Production Deployment & E2E Tests
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+
+env:
+  NODE_VERSION: '20'
+  JAVA_VERSION: '17'
+  EXPO_CLI_VERSION: 'latest'
+
+jobs:
+  # Job 1: Build Production Release
+  build-production:
+    name: Build Production Release
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'production' }}
+    
+    strategy:
+      matrix:
+        platform: ['android', 'ios']
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Setup Java (Android)
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Setup Xcode (iOS)
+        if: matrix.platform == 'ios'
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yarn
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-yarn-
+
+      - name: Cache Gradle (Android)
+        if: matrix.platform == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            apps/root-app/android/.gradle
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Cache CocoaPods (iOS)
+        if: matrix.platform == 'ios'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods/repos
+            apps/root-app/ios/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('**/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Install CocoaPods (iOS)
+        if: matrix.platform == 'ios'
+        run: |
+          cd apps/root-app
+          yarn pod-install
+
+      - name: Build Android Release
+        if: matrix.platform == 'android'
+        env:
+          EXPO_NO_DEV_CLIENT: 1
+        run: |
+          cd apps/root-app
+          ./android/gradlew assembleRelease -p android
+
+      - name: Build iOS Release
+        if: matrix.platform == 'ios'
+        env:
+          EXPO_NO_DEV_CLIENT: 1
+        run: |
+          cd apps/root-app
+          xcodebuild -workspace ios/rootapp.xcworkspace -scheme rootapp -configuration Release -sdk iphonesimulator -derivedDataPath ios/build
+
+      - name: Upload production build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-${{ matrix.platform }}-build
+          path: |
+            apps/root-app/android/app/build/outputs/apk/release/*.apk
+            apps/root-app/ios/build/Build/Products/Release-iphonesimulator/*.app
+          retention-days: 30
+
+  # Job 2: E2E Tests
+  e2e-tests:
+    name: E2E Tests
+    runs-on: macos-14
+    needs: build-production
+    environment: ${{ github.event.inputs.environment || 'production' }}
+    
+    strategy:
+      matrix:
+        platform: ['ios', 'android']
+        
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Setup Java (Android)
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Setup Xcode (iOS)
+        if: matrix.platform == 'ios'
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yarn
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-yarn-
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Install CocoaPods (iOS)
+        if: matrix.platform == 'ios'
+        run: |
+          cd apps/root-app
+          yarn pod-install
+
+      - name: Setup iOS Simulator
+        if: matrix.platform == 'ios'
+        run: |
+          xcrun simctl list devices available
+          xcrun simctl create "iPhone 16 Pro E2E" "iPhone 16 Pro" || echo "Device already exists"
+          xcrun simctl boot "iPhone 16 Pro E2E" || echo "Device already booted"
+
+      - name: Setup Android Emulator
+        if: matrix.platform == 'android'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_3a
+          avd-name: Pixel_3a_API_34
+          disable-animations: true
+          script: echo "Android emulator started"
+
+      - name: Build E2E app for ${{ matrix.platform }}
+        env:
+          EXPO_NO_DEV_CLIENT: 1
+        run: |
+          if [ "${{ matrix.platform }}" = "ios" ]; then
+            yarn build:e2e:ios
+          else
+            yarn build:e2e:android
+          fi
+
+      - name: Run E2E tests on ${{ matrix.platform }}
+        run: |
+          if [ "${{ matrix.platform }}" = "ios" ]; then
+            yarn test:e2e:ios
+          else
+            yarn test:e2e:android
+          fi
+
+      - name: Upload E2E test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-test-results-${{ matrix.platform }}
+          path: |
+            e2e/artifacts/
+            detox_artifacts/
+          retention-days: 7
+
+  # Job 3: Deploy to App Stores (Production only)
+  deploy:
+    name: Deploy to App Stores
+    runs-on: ubuntu-latest
+    needs: [build-production, e2e-tests]
+    if: github.event_name == 'release' && github.event.action == 'published'
+    environment: production
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'yarn'
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Download production builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: production-*-build
+          merge-multiple: true
+
+      - name: Setup EAS CLI
+        run: npm install -g @expo/eas-cli
+
+      - name: Deploy to Expo/EAS
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          cd apps/root-app
+          eas build --platform all --non-interactive --auto-submit
+
+  # Job 4: Notification
+  notify:
+    name: Notify Deployment Status
+    runs-on: ubuntu-latest
+    needs: [build-production, e2e-tests, deploy]
+    if: always()
+    
+    steps:
+      - name: Notify Success
+        if: needs.build-production.result == 'success' && needs.e2e-tests.result == 'success'
+        run: |
+          echo "✅ Production deployment completed successfully!"
+          echo "Release: ${{ github.event.release.tag_name }}"
+          echo "Build artifacts and E2E tests passed."
+
+      - name: Notify Failure
+        if: needs.build-production.result == 'failure' || needs.e2e-tests.result == 'failure'
+        run: |
+          echo "❌ Production deployment failed!"
+          echo "Build status: ${{ needs.build-production.result }}"
+          echo "E2E test status: ${{ needs.e2e-tests.result }}"
+          exit 1
+
+
+

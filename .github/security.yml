@@ -1,0 +1,72 @@
+# Security Configuration for CI/CD Pipeline
+
+# Secrets required for different environments
+required_secrets:
+  development: []
+  release:
+    - EXPO_TOKEN
+    - CODECOV_TOKEN
+  production:
+    - EXPO_TOKEN
+    - APPLE_ID
+    - APPLE_APP_SPECIFIC_PASSWORD
+    - GOOGLE_SERVICE_ACCOUNT_KEY
+    - ANDROID_KEYSTORE
+    - ANDROID_KEYSTORE_PASSWORD
+    - ANDROID_KEY_ALIAS
+    - ANDROID_KEY_PASSWORD
+
+# Security scanning configuration
+security_scans:
+  - name: "Dependency Audit"
+    command: "yarn audit --level moderate"
+    fail_on_error: true
+    environments: ["development", "release", "production"]
+  
+  - name: "CodeQL Analysis"
+    enabled: true
+    languages: ["javascript"]
+    environments: ["release", "production"]
+
+# Sensitive file patterns to exclude from builds
+exclude_patterns:
+  - "**/*.key"
+  - "**/*.p12"
+  - "**/*.mobileprovision"
+  - "**/google-services.json"
+  - "**/GoogleService-Info.plist"
+  - "**/.env*"
+  - "**/secrets/**"
+
+# Branch protection rules
+branch_protection:
+  main:
+    required_status_checks:
+      - "code-quality"
+      - "unit-tests"
+      - "build"
+      - "security"
+    require_pull_request_reviews: true
+    required_approving_review_count: 2
+    dismiss_stale_reviews: true
+    restrict_pushes: true
+    
+  develop:
+    required_status_checks:
+      - "code-quality"
+      - "unit-tests"
+    require_pull_request_reviews: true
+    required_approving_review_count: 1
+
+# Environment protection rules
+environment_protection:
+  production:
+    required_reviewers: ["team-leads", "devops-team"]
+    wait_timer: 5 # minutes
+    deployment_branch_policy: "main"
+    
+  release:
+    required_reviewers: ["team-leads"]
+    deployment_branch_policy: ["main", "develop"]
+
+

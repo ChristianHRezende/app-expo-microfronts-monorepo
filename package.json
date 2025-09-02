@@ -16,7 +16,13 @@
         "build:e2e:android": "detox build --configuration android.emu.test",
         "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
         "lint:fix": "eslint . --ext .js,.jsx,.ts,.tsx --fix",
-        "type-check": "tsc --noEmit"
+        "type-check": "tsc --noEmit",
+        "ci:setup": "./scripts/ci-setup.sh setup",
+        "ci:lint": "./scripts/ci-setup.sh lint",
+        "ci:test": "./scripts/ci-setup.sh test",
+        "ci:build": "./scripts/ci-setup.sh build",
+        "ci:e2e": "./scripts/ci-setup.sh e2e",
+        "ci:full": "./scripts/ci-setup.sh full"
     },
     "workspaces": [
         "apps/*",
